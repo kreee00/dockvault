@@ -25,6 +25,7 @@ security-scanning add-on (DockSec).
 - [Features](#features)
 - [Requirements](#requirements)
 - [Installation](#installation)
+  - [Pre-built binaries](#pre-built-binaries)
   - [Windows (PowerShell + Go)](#windows-powershell--go)
   - [Linux / macOS](#linux--macos)
 - [Quick start](#quick-start)
@@ -109,8 +110,35 @@ Point DockVault at a Docker host and it will:
 ## Installation
 
 DockVault ships as a single static binary with no runtime dependencies
-beyond `docker` and `rclone`. There are no pre-built releases yet — build
-it from source with Go.
+beyond `docker` and `rclone`. Download a pre-built one, or
+[build it from source](#windows-powershell--go) with Go.
+
+### Pre-built binaries
+
+Get the file for your platform from the
+[latest release](https://github.com/kreee00/dockvault/releases/latest):
+
+| Platform              | File                          |
+|-----------------------|-------------------------------|
+| Linux (x86-64)        | `dockvault-linux-amd64`       |
+| Linux (ARM64)         | `dockvault-linux-arm64`       |
+| macOS (Intel)         | `dockvault-darwin-amd64`      |
+| macOS (Apple Silicon) | `dockvault-darwin-arm64`      |
+| Windows (x86-64)      | `dockvault-windows-amd64.exe` |
+| Windows (ARM64)       | `dockvault-windows-arm64.exe` |
+
+For example, on Linux x86-64:
+
+```bash
+curl -fLO https://github.com/kreee00/dockvault/releases/latest/download/dockvault-linux-amd64
+curl -fLO https://github.com/kreee00/dockvault/releases/latest/download/SHA256SUMS.txt
+sha256sum --check --ignore-missing SHA256SUMS.txt
+sudo install -m 0755 dockvault-linux-amd64 /usr/local/bin/dockvault
+dockvault --version
+```
+
+> **Windows:** the binaries are currently unsigned, so Smart App Control
+> blocks them. See [Code signing policy](#code-signing-policy).
 
 ### Windows (PowerShell + Go)
 
