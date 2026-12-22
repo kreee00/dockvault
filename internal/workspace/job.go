@@ -38,6 +38,10 @@ type JobConfig struct {
 	// re-read from config.json on every `dockvault backup` run.
 	LocalBackupDir      string `json:"local_backup_dir,omitempty"`
 	LocalRetentionCount int    `json:"local_retention_count"`
+	// Database/MinBackupBytes - see backup.Job's doc comment on the same
+	// two fields.
+	Database       string `json:"database,omitempty"`
+	MinBackupBytes int64  `json:"min_backup_bytes,omitempty"`
 }
 
 // JobConfigPath and EnvPath are the two files that make up a job
@@ -73,6 +77,8 @@ func (w *Workspace) SaveJob(job *backup.Job) error {
 		MinFilesToKeep:      job.MinFilesToKeep,
 		LocalBackupDir:      job.LocalBackupDir,
 		LocalRetentionCount: job.LocalRetentionCount,
+		Database:            job.Database,
+		MinBackupBytes:      job.MinBackupBytes,
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -139,6 +145,8 @@ func (w *Workspace) LoadJob(jobName string) (*backup.Job, error) {
 		MinFilesToKeep:      cfg.MinFilesToKeep,
 		LocalBackupDir:      cfg.LocalBackupDir,
 		LocalRetentionCount: cfg.LocalRetentionCount,
+		Database:            cfg.Database,
+		MinBackupBytes:      cfg.MinBackupBytes,
 		WebhookURL:          webhook,
 	}, nil
 }

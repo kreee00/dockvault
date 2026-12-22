@@ -461,6 +461,11 @@ var nonAlnumRE = regexp.MustCompile(`[^a-z0-9]+`)
 // sanitizeComponent lowercases and collapses a string down to
 // [a-z0-9_], suitable for use as a directory name or Google Drive path
 // segment. Never returns an empty string for non-empty input.
+// SanitizeName is sanitizeComponent for callers outside this package
+// that derive job names the same way the detector does (e.g. one job per
+// Postgres database at generate time).
+func SanitizeName(s string) string { return sanitizeComponent(s) }
+
 func sanitizeComponent(s string) string {
 	s = strings.ToLower(s)
 	s = nonAlnumRE.ReplaceAllString(s, "_")

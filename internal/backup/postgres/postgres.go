@@ -31,10 +31,10 @@ func (e *Executor) Name() string { return Name }
 
 // Backup runs, inside the target container:
 //
-//	pg_dump -U $POSTGRES_USER $POSTGRES_DB
+//	pg_dump -U $POSTGRES_USER <database>
 //
-// using credentials from job.Credentials (POSTGRES_USER/PASSWORD/DB),
-// gzips the output locally, and uploads it - see backup.RunAndRecord for
+// where <database> is job.Database, or POSTGRES_DB if unset, streaming
+// the output through gzip into a temp file, then uploads it - see backup.RunAndRecord for
 // the shared outcome-recording/webhook wrapper.
 func (e *Executor) Backup(ctx context.Context, job *backup.Job) error {
 	return backup.RunAndRecord(ctx, job, func() (string, error) { return e.backup(ctx, job) })
@@ -45,7 +45,7 @@ func (e *Executor) backup(ctx context.Context, job *backup.Job) (string, error) 
 		return "", fmt.Errorf("postgres.Backup: job %s has no target container", job.Name)
 	}
 	user := job.Credentials["POSTGRES_USER"]
-	db := job.Credentials["POSTGRES_DB"]
+	db := backup.PostgresDatabase(job)
 	if user == "" || db == "" {
 		return "", fmt.Errorf("postgres.Backup: job %s is missing POSTGRES_USER/POSTGRES_DB credentials", job.Name)
 	}
@@ -53,16 +53,6 @@ func (e *Executor) backup(ctx context.Context, job *backup.Job) (string, error) 
 	env := map[string]string{}
 	if pw := job.Credentials["POSTGRES_PASSWORD"]; pw != "" {
 		env["PGPASSWORD"] = pw
-	}
-
-	// --clean --if-exists makes the dump include DROP statements before
-	// each CREATE, so restoring it replaces existing data (a plain
-	// pg_dump only ever INSERTs, leaving pre-restore rows in place
-	// alongside the restored ones - confirmed by testing a restore
-	// against a live, deliberately-corrupted table).
-	dump, err := e.docker.Exec(ctx, job.ContainerName, []string{"pg_dump", "--clean", "--if-exists", "-U", user, db}, env, nil)
-	if err != nil {
-		return "", fmt.Errorf("pg_dump: %w", err)
 	}
 
 	tmpDir, err := os.MkdirTemp("", "dockvault-"+job.Name+"-")
@@ -73,8 +63,18 @@ func (e *Executor) backup(ctx context.Context, job *backup.Job) (string, error) 
 
 	fileName := backup.ArchiveFileName(job.Name, backup.VolumeIdentifierOrFallback(job), "sql.gz")
 	localPath := filepath.Join(tmpDir, fileName)
-	if err := backup.GzipToFile(dump, localPath); err != nil {
-		return "", fmt.Errorf("compressing dump: %w", err)
+
+	// --clean --if-exists makes the dump include DROP statements before
+	// each CREATE, so restoring it replaces existing data (a plain
+	// pg_dump only ever INSERTs, leaving pre-restore rows in place
+	// alongside the restored ones - confirmed by testing a restore
+	// against a live, deliberately-corrupted table).
+	//
+	// Streamed (pg_dump | gzip > file), not buffered: a large database's
+	// dump must not have to fit in memory.
+	cmd := []string{"pg_dump", "--clean", "--if-exists", "-U", user, db}
+	if err := backup.DumpToFile(ctx, e.docker, job.ContainerName, cmd, env, localPath, true); err != nil {
+		return "", fmt.Errorf("pg_dump: %w", err)
 	}
 
 	return backup.UploadArchive(ctx, e.rclone, job, localPath)

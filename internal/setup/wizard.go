@@ -263,6 +263,25 @@ func (w *Wizard) setupConfigDefaults(in *bufio.Reader, out io.Writer, remoteName
 	}
 	cfg.ParallelJobs = parallel
 
+	keepLocal, err := utils.Confirm(out, in, "Keep a local copy of each backup on this server? (say no if disk space is tight)", cfg.LocalBackupOn())
+	if err != nil {
+		return err
+	}
+	cfg.LocalBackupEnabled = &keepLocal
+
+	for {
+		url, err := promptString(out, in, "Google Chat webhook URL for a per-run summary (blank for none)", cfg.SummaryWebhookURL)
+		if err != nil {
+			return err
+		}
+		if verr := utils.ValidateWebhookURL(url); verr != nil {
+			fmt.Fprintln(out, verr)
+			continue
+		}
+		cfg.SummaryWebhookURL = url
+		break
+	}
+
 	if err := w.Workspace.SaveConfig(cfg); err != nil {
 		return fmt.Errorf("saving config.json: %w", err)
 	}

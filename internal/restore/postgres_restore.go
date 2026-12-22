@@ -25,13 +25,13 @@ func (r *PostgresRestorer) ListRemoteBackups(ctx context.Context, job *backup.Jo
 }
 
 // Restore downloads and gunzips file, then feeds the plain SQL to
-// `psql -U $POSTGRES_USER $POSTGRES_DB` over stdin inside job's container.
+// `psql -U $POSTGRES_USER <database>` (job.Database, else POSTGRES_DB) over stdin inside job's container.
 func (r *PostgresRestorer) Restore(ctx context.Context, job *backup.Job, file BackupFile) (string, error) {
 	if job.ContainerName == "" {
 		return "", fmt.Errorf("postgres.Restore: job %s has no target container", job.Name)
 	}
 	user := job.Credentials["POSTGRES_USER"]
-	db := job.Credentials["POSTGRES_DB"]
+	db := backup.PostgresDatabase(job)
 	if user == "" || db == "" {
 		return "", fmt.Errorf("postgres.Restore: job %s is missing POSTGRES_USER/POSTGRES_DB credentials", job.Name)
 	}

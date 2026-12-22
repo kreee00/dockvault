@@ -2,6 +2,7 @@ package backup
 
 import (
 	"compress/gzip"
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -47,4 +48,41 @@ func GzipToFile(data []byte, path string) error {
 		return err
 	}
 	return gw.Close()
+}
+
+// DumpToFile runs cmd inside container and streams its stdout straight
+// into path (mode 0600), gzip-compressing on the way when compress is
+// true. Nothing is held in memory beyond small copy buffers, so the dump
+// can be larger than RAM - the same pg_dump | gzip pipe a shell script
+// would use, with every stage's failure checked: a dump-tool error, a
+// compression error and a disk-write error each fail the backup.
+//
+// On any error the partial file is removed, so a half-written dump can
+// never be uploaded or retained by mistake.
+func DumpToFile(ctx context.Context, dc DockerClient, container string, cmd []string, env map[string]string, path string, compress bool) (err error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := f.Close(); err == nil && cerr != nil {
+			err = fmt.Errorf("writing %s: %w", path, cerr)
+		}
+		if err != nil {
+			_ = os.Remove(path)
+		}
+	}()
+
+	if !compress {
+		return dc.ExecStream(ctx, container, cmd, env, f)
+	}
+	gw := gzip.NewWriter(f)
+	if err := dc.ExecStream(ctx, container, cmd, env, gw); err != nil {
+		_ = gw.Close()
+		return err
+	}
+	if err := gw.Close(); err != nil {
+		return fmt.Errorf("compressing dump: %w", err)
+	}
+	return nil
 }
