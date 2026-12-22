@@ -25,3 +25,5 @@ postgres_verify/
 *.json
 !go.mod
 !go.sum
+# Windows exe metadata (publisher: Akram Faisal) - not a credential
+!winres/winres.json

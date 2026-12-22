@@ -45,6 +45,12 @@ build-all: ## Cross-compile for linux/amd64, linux/arm64, darwin/amd64, darwin/a
 	CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY)-darwin-arm64   $(CMD_PATH)
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY)-windows-amd64.exe $(CMD_PATH)
 
+.PHONY: winres
+winres: ## Regenerate the Windows exe metadata (publisher, version) from winres/winres.json
+	docker run --rm -v "$$PWD":/src -w /src golang:1.22 sh -c '\
+		go install github.com/tc-hib/go-winres@v0.3.3 && \
+		go-winres make --in winres/winres.json --out cmd/dockvault/rsrc --arch amd64,arm64'
+
 .PHONY: fmt
 fmt: ## gofmt everything
 	gofmt -l -w .
