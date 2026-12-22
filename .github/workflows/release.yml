@@ -45,8 +45,10 @@ jobs:
       - name: Compute version metadata
         id: meta
         run: |
+          version="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
           {
-            echo "version=$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
+            echo "version=$version"
+            echo "winversion=${version#v}"
             echo "commit=$(git rev-parse --short HEAD)"
             echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "signing=${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}"
@@ -54,6 +56,16 @@ jobs:
 
       - name: Test
         run: go test ./...
+
+      # SignPath checks that the product version in the exe matches the
+      # release, so rebuild the embedded metadata with this build's version.
+      - name: Stamp version into Windows metadata
+        env:
+          WINVERSION: ${{ steps.meta.outputs.winversion }}
+        run: |
+          go run github.com/tc-hib/go-winres@v0.3.3 make \
+            --in winres/winres.json --out cmd/dockvault/rsrc --arch amd64,arm64 \
+            --product-version "$WINVERSION" --file-version "$WINVERSION"
 
       - name: Build all platforms
         env:
@@ -75,68 +87,48 @@ jobs:
           build windows arm64 dockvault-windows-arm64.exe
 
       # --- Windows signing (SignPath) --------------------------------------
-      # Upload each .exe as its own run artifact so SignPath can fetch,
-      # sign, and return it. Skipped entirely until SIGNPATH_ORGANIZATION_ID
-      # is set, so the workflow is useful before signing is wired up.
+      # Both .exe files go up as one run artifact, so each release is one
+      # signing request and needs one manual approval in SignPath. Skipped
+      # until SIGNPATH_ORGANIZATION_ID is set, so the workflow is useful
+      # before signing is wired up.
 
       - name: Stage Windows binaries for signing
         if: steps.meta.outputs.signing == 'true'
         run: |
-          mkdir -p to-sign/amd64 to-sign/arm64
-          cp dist/dockvault-windows-amd64.exe to-sign/amd64/dockvault.exe
-          cp dist/dockvault-windows-arm64.exe to-sign/arm64/dockvault.exe
+          mkdir -p to-sign
+          cp dist/dockvault-windows-*.exe to-sign/
 
-      - name: Upload amd64 for signing
+      - name: Upload Windows binaries for signing
         if: steps.meta.outputs.signing == 'true'
-        id: artifact-amd64
+        id: unsigned
         uses: actions/upload-artifact@v4
         with:
-          name: unsigned-windows-amd64
-          path: to-sign/amd64/dockvault.exe
+          name: unsigned-windows
+          path: to-sign/
           if-no-files-found: error
 
-      - name: Sign amd64
+      - name: Sign Windows binaries
         if: steps.meta.outputs.signing == 'true'
-        uses: signpath/github-action-submit-signing-request@v1
+        uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           project-slug: ${{ env.SIGNPATH_PROJECT_SLUG }}
           signing-policy-slug: ${{ env.SIGNPATH_POLICY_SLUG }}
           artifact-configuration-slug: ${{ env.SIGNPATH_ARTIFACT_CONFIG }}
-          github-artifact-id: ${{ steps.artifact-amd64.outputs.artifact-id }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.meta.outputs.winversion }}"
           wait-for-completion: true
-          output-artifact-directory: signed/amd64
-
-      - name: Upload arm64 for signing
-        if: steps.meta.outputs.signing == 'true'
-        id: artifact-arm64
-        uses: actions/upload-artifact@v4
-        with:
-          name: unsigned-windows-arm64
-          path: to-sign/arm64/dockvault.exe
-          if-no-files-found: error
-
-      - name: Sign arm64
-        if: steps.meta.outputs.signing == 'true'
-        uses: signpath/github-action-submit-signing-request@v1
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ env.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ env.SIGNPATH_POLICY_SLUG }}
-          artifact-configuration-slug: ${{ env.SIGNPATH_ARTIFACT_CONFIG }}
-          github-artifact-id: ${{ steps.artifact-arm64.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: signed/arm64
+          # SignPath Foundation requires a person to approve every release.
+          wait-for-completion-timeout-in-seconds: 14400
+          output-artifact-directory: signed
 
       - name: Swap in signed Windows binaries
         if: steps.meta.outputs.signing == 'true'
         run: |
-          cp signed/amd64/dockvault.exe dist/dockvault-windows-amd64.exe
-          cp signed/arm64/dockvault.exe dist/dockvault-windows-arm64.exe
-          echo "Signed Windows binaries:"
-          ls -l signed/amd64 signed/arm64
+          cp signed/dockvault-windows-amd64.exe signed/dockvault-windows-arm64.exe dist/
+          ls -l signed
 
       - name: Warn if Windows binaries are unsigned
         if: steps.meta.outputs.signing != 'true'
@@ -165,7 +157,7 @@ jobs:
           SIGNED: ${{ steps.meta.outputs.signing }}
         run: |
           if [ "$SIGNED" = "true" ]; then
-            notes="Windows binaries are Authenticode-signed (publisher: Akram Faisal) via SignPath."
+            notes="Windows binaries are Authenticode-signed. Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)."
           else
             notes="⚠️ Windows binaries are **unsigned** — Windows 11 Smart App Control will block them until SignPath signing is configured (see docs/signing-setup.md)."
           fi

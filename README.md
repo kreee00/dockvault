@@ -36,6 +36,7 @@ security-scanning add-on (DockSec).
 - [Development / testing](#development--testing)
 - [Troubleshooting](#troubleshooting)
 - [Known limitations](#known-limitations)
+- [Code signing policy](#code-signing-policy)
 - [License](#license)
 
 ## What it does
@@ -605,6 +606,26 @@ terminal was opened before installing it. Reopen PowerShell after running
 the built-in `tar.exe`, or it's not on `PATH`. Install
 [Git for Windows](https://git-scm.com/download/win) (which bundles a
 `tar`/`gzip`-compatible toolchain) or use WSL.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io),
+certificate by [SignPath Foundation](https://signpath.org).
+
+> **Status:** enrolment is not complete yet, so current Windows binaries
+> are unsigned. Each release's notes say whether its binaries are signed.
+
+- **Committers and reviewers:** [Akram Faisal](https://github.com/kreee00)
+- **Approvers:** [Akram Faisal](https://github.com/kreee00)
+
+Signed binaries are built from this repository by GitHub Actions
+([`release.yml`](.github/workflows/release.yml)), and every release is
+approved manually before signing.
+
+**Privacy:** This program will not transfer any information to other
+networked systems unless specifically requested by the user or the person
+installing or operating it. Backups go only to the rclone remote you
+configure, and notifications only to webhook URLs you set.
 
 ## License
 
