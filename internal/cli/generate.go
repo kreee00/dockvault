@@ -93,10 +93,22 @@ func runGenerate(ctx context.Context, g Global, args []string) error {
 	gen := generator.New(ws)
 	created := 0
 	var incomplete []*backup.Job
+	var volJobs []*backup.Job
 	for _, v := range vols {
-		job, err := gen.CreateFromVolume(ctx, v, dryRunEffective)
+		jobs, err := gen.BuildFromVolume(ctx, dc, v)
 		if err != nil {
 			return err
+		}
+		volJobs = append(volJobs, jobs...)
+	}
+	for _, name := range generator.DisambiguateJobNames(volJobs) {
+		fmt.Fprintf(os.Stderr, "note: more than one job was named %q - later ones were suffixed with their container name\n", name)
+	}
+	for _, job := range volJobs {
+		if !dryRunEffective {
+			if err := ws.SaveJob(job); err != nil {
+				return fmt.Errorf("saving job %q: %w", job.Name, err)
+			}
 		}
 		printGeneratedJob(job, dryRunEffective)
 		if missingCredentials(job) {
@@ -149,6 +161,10 @@ func printGeneratedJob(job *backup.Job, dryRun bool) {
 	verb := "Created"
 	if dryRun {
 		verb = "[dry-run] would create"
+	}
+	if job.Database != "" {
+		fmt.Printf("%s job %q (%s, database %s) -> %s\n", verb, job.Name, job.BackupType, job.Database, job.GoogleDrivePath)
+		return
 	}
 	fmt.Printf("%s job %q (%s) -> %s\n", verb, job.Name, job.BackupType, job.GoogleDrivePath)
 }

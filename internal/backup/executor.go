@@ -64,9 +64,39 @@ type Job struct {
 	// doesn't and can't enforce.
 	LocalBackupDir      string
 	LocalRetentionCount int
+	// Database, if set, is the PostgreSQL database this job dumps and
+	// restores, overriding Credentials["POSTGRES_DB"]. A single Postgres
+	// container often hosts several databases (POSTGRES_DB only names the
+	// one the image created at first boot); `generate --auto` makes one
+	// job per database, each with its own Database, so every database
+	// gets its own Drive folder, retention and restore picker. See
+	// PostgresDatabase.
+	Database string
+	// MinBackupBytes, if > 0, is the smallest archive this job accepts:
+	// anything smaller is treated as a failed dump (the database came
+	// back empty, or the dump tool wrote nothing) and is never uploaded
+	// or retained. 0 disables the check - leave it at 0 for a job whose
+	// source is legitimately empty.
+	MinBackupBytes int64
 
 	LastBackup       *time.Time
 	LastBackupStatus string
+	// LastBackupFile/LastBackupSize/LastBackupLocal describe the archive
+	// the most recent successful run produced (LastBackupLocal is empty
+	// when no local copy was kept). Runtime-only - read by the CLI for
+	// the history log and run summary, never persisted to job.json.
+	LastBackupFile  string
+	LastBackupSize  int64
+	LastBackupLocal string
+}
+
+// PostgresDatabase returns the database a postgres job targets:
+// job.Database if set, otherwise its POSTGRES_DB credential.
+func PostgresDatabase(job *Job) string {
+	if job.Database != "" {
+		return job.Database
+	}
+	return job.Credentials["POSTGRES_DB"]
 }
 
 // DockerClient is the subset of *docker.Client a backup/restore executor
@@ -83,6 +113,11 @@ type DockerClient interface {
 	// service-specific backups/restores that shell out to a tool already
 	// installed in the target container (pg_dump, mysqldump, psql, ...).
 	Exec(ctx context.Context, container string, cmd []string, env map[string]string, stdin io.Reader) ([]byte, error)
+	// ExecStream is Exec for large output: cmd's stdout is written to
+	// stdout as it is produced instead of being buffered in memory -
+	// used by the dump executors (pg_dump, mysqldump, mongodump), whose
+	// output can be many GB.
+	ExecStream(ctx context.Context, container string, cmd []string, env map[string]string, stdout io.Writer) error
 	// Stop and Start wrap `docker stop`/`docker start` - used by executors
 	// that must take a container offline to safely touch its data files
 	// (redis, n8n) and by restore's post-restore restart prompt.
@@ -107,6 +142,10 @@ type RcloneClient interface {
 	// actually match what was sent, rather than trusting an "upload
 	// succeeded" exit code alone. See UploadArchive.
 	Hashsum(ctx context.Context, remotePath string) (string, error)
+	// Delete removes a single remote file - used to take a corrupted
+	// upload back off Drive so it can't be picked for a restore or count
+	// toward MinFilesToKeep.
+	Delete(ctx context.Context, remotePath string) error
 }
 
 // BackupExecutor is implemented once per backup strategy and performs the

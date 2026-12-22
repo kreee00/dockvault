@@ -329,6 +329,32 @@ func (c *Client) Exec(ctx context.Context, container string, cmd []string, env m
 	return out, nil
 }
 
+// ExecStream is Exec for large output: cmd's stdout is copied to stdout
+// as the process writes it rather than buffered in memory, so a
+// multi-GB pg_dump never has to fit in RAM. stderr is still captured
+// (it is small) for the error message, redacted the same way as Exec's.
+func (c *Client) ExecStream(ctx context.Context, container string, cmd []string, env map[string]string, stdout io.Writer) error {
+	args := []string{"exec"}
+	for k, v := range env {
+		args = append(args, "-e", k+"="+v)
+	}
+	args = append(args, container)
+	args = append(args, cmd...)
+
+	proc := exec.CommandContext(ctx, c.bin(), args...)
+	var stderr bytes.Buffer
+	proc.Stdout = stdout
+	proc.Stderr = &stderr
+	if err := proc.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("docker %s: %s\n  hint: is container %q running? try `docker ps`", strings.Join(RedactArgs(args), " "), msg, container)
+	}
+	return nil
+}
+
 // Stop wraps `docker stop` - used by executors that must take a container
 // offline to safely touch its data files (redis, n8n).
 func (c *Client) Stop(ctx context.Context, container string) error {

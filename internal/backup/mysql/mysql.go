@@ -56,10 +56,6 @@ func (e *Executor) backup(ctx context.Context, job *backup.Job) (string, error) 
 	// flag was missing. Doesn't help MyISAM tables, which need table
 	// locks instead, but InnoDB is the default/common engine.
 	cmd := []string{"mysqldump", "--single-transaction", "-u", "root", db}
-	dump, err := e.docker.Exec(ctx, job.ContainerName, cmd, env, nil)
-	if err != nil {
-		return "", fmt.Errorf("mysqldump: %w", err)
-	}
 
 	tmpDir, err := os.MkdirTemp("", "dockvault-"+job.Name+"-")
 	if err != nil {
@@ -69,8 +65,9 @@ func (e *Executor) backup(ctx context.Context, job *backup.Job) (string, error) 
 
 	fileName := backup.ArchiveFileName(job.Name, backup.VolumeIdentifierOrFallback(job), "sql.gz")
 	localPath := filepath.Join(tmpDir, fileName)
-	if err := backup.GzipToFile(dump, localPath); err != nil {
-		return "", fmt.Errorf("compressing dump: %w", err)
+	// Streamed (mysqldump | gzip > file), not buffered in memory.
+	if err := backup.DumpToFile(ctx, e.docker, job.ContainerName, cmd, env, localPath, true); err != nil {
+		return "", fmt.Errorf("mysqldump: %w", err)
 	}
 
 	return backup.UploadArchive(ctx, e.rclone, job, localPath)

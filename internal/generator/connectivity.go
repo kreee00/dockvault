@@ -47,7 +47,7 @@ func testConnectivity(ctx context.Context, dc backup.DockerClient, job *backup.J
 		if pw := job.Credentials["POSTGRES_PASSWORD"]; pw != "" {
 			env["PGPASSWORD"] = pw
 		}
-		out, err := dc.Exec(ctx, job.ContainerName, []string{"psql", "-U", job.Credentials["POSTGRES_USER"], "-d", job.Credentials["POSTGRES_DB"], "-c", "SELECT 1"}, env, nil)
+		out, err := dc.Exec(ctx, job.ContainerName, []string{"psql", "-U", job.Credentials["POSTGRES_USER"], "-d", backup.PostgresDatabase(job), "-c", "SELECT 1"}, env, nil)
 		if err != nil {
 			return false, connectivityFailMsg(out, err)
 		}

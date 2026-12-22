@@ -9,6 +9,7 @@ package generator
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"dockvault/internal/backup"
 	"dockvault/internal/detector"
@@ -60,6 +61,7 @@ func jobFromVolume(v detector.VolumeInfo, cfg workspace.Config) *backup.Job {
 		WebhookURL:          cfg.WebhookURL,
 		LocalBackupDir:      cfg.LocalBackupDir,
 		LocalRetentionCount: cfg.LocalRetentionCount,
+		MinBackupBytes:      cfg.MinBackupBytes,
 	}
 }
 
@@ -103,6 +105,24 @@ func (g *Generator) CreateFromVolume(ctx context.Context, v detector.VolumeInfo,
 		return nil, fmt.Errorf("saving job %q: %w", job.Name, err)
 	}
 	return job, nil
+}
+
+// BuildFromVolume builds, without saving, the jobs `generate --auto`
+// makes for v: one per database for a postgres volume (see
+// ExpandPostgresDatabases), the single job CreateFromVolume would make
+// otherwise. If the databases can't be listed, a warning is printed and
+// the single POSTGRES_DB job is returned instead. Callers pass the
+// combined result through DisambiguateJobNames before saving it.
+func (g *Generator) BuildFromVolume(ctx context.Context, dc backup.DockerClient, v detector.VolumeInfo) ([]*backup.Job, error) {
+	cfg, err := g.Workspace.LoadConfig()
+	if err != nil {
+		return nil, fmt.Errorf("loading workspace config: %w", err)
+	}
+	jobs, warn := ExpandPostgresDatabases(ctx, dc, jobFromVolume(v, cfg))
+	if warn != nil {
+		fmt.Fprintf(os.Stderr, "warning: %v\n", warn)
+	}
+	return jobs, nil
 }
 
 // CreateFromHostPath does the equivalent of CreateFromVolume for a

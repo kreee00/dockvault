@@ -118,6 +118,18 @@ func (m *mockDockerClient) Exec(ctx context.Context, container string, cmd []str
 	return m.execOutput, nil
 }
 
+// ExecStream records and resolves the call exactly like Exec (so
+// execOutput/execErr/execFunc drive both), then writes the output to
+// stdout the way a streamed `docker exec` would.
+func (m *mockDockerClient) ExecStream(ctx context.Context, container string, cmd []string, env map[string]string, stdout io.Writer) error {
+	out, err := m.Exec(ctx, container, cmd, env, nil)
+	if err != nil {
+		return err
+	}
+	_, err = stdout.Write(out)
+	return err
+}
+
 func (m *mockDockerClient) Stop(ctx context.Context, container string) error {
 	m.stopCalls = append(m.stopCalls, container)
 	return m.stopErr
@@ -187,6 +199,9 @@ type mockRcloneClient struct {
 	hashsumErr      error
 	hashsumOverride string
 	hashsumCalls    []string
+
+	deleteErr   error
+	deleteCalls []string
 }
 
 type uploadCall struct {
@@ -242,6 +257,11 @@ func (m *mockRcloneClient) Download(ctx context.Context, remotePath, localDest s
 func (m *mockRcloneClient) Prune(ctx context.Context, remotePath string, retentionDays, minFilesToKeep int) ([]string, error) {
 	m.pruneCalled = true
 	return nil, m.pruneErr
+}
+
+func (m *mockRcloneClient) Delete(ctx context.Context, remotePath string) error {
+	m.deleteCalls = append(m.deleteCalls, remotePath)
+	return m.deleteErr
 }
 
 func (m *mockRcloneClient) Hashsum(ctx context.Context, remotePath string) (string, error) {

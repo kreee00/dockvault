@@ -58,6 +58,8 @@ func retainLocalCopy(job *Job, localPath, manifestPath, status string) string {
 		}
 	}
 
+	job.LastBackupLocal = dstArchive
+
 	if err := pruneLocalCopies(dir, job.LocalRetentionCount); err != nil {
 		return fmt.Sprintf("%s, local prune warning: %v", status, err)
 	}

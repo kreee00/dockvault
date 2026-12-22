@@ -32,6 +32,30 @@ type Config struct {
 	// can't otherwise distinguish "local_backup_dir was never set" from
 	// "explicitly set to empty to disable it".
 	LocalRetentionCount int `json:"local_retention_count"`
+	// LocalBackupEnabled is the server-wide switch for keeping a local
+	// copy at all, read on every `dockvault backup` run (unlike
+	// LocalRetentionCount, which is snapshotted into each job at generate
+	// time). false turns local copies off for every job without
+	// regenerating anything - for hosts short on disk. Absent (nil) means
+	// enabled, so existing config.json files keep today's behavior. See
+	// LocalBackupOn.
+	LocalBackupEnabled *bool `json:"local_backup_enabled,omitempty"`
+	// MinBackupBytes is the default for each new job's min_backup_bytes
+	// (snapshotted at generate time) - see backup.Job's doc comment on
+	// the same field. 0 disables the check.
+	MinBackupBytes int64 `json:"min_backup_bytes,omitempty"`
+	// SummaryWebhookURL, if set, receives one message per `dockvault
+	// backup` run summarizing every job on this host - unlike
+	// WebhookURL, which fires once per job. A Google Chat incoming-webhook
+	// URL (https://chat.googleapis.com/...) is detected and sent a
+	// formatted chat message; anything else gets the summary as JSON.
+	SummaryWebhookURL string `json:"summary_webhook_url,omitempty"`
+}
+
+// LocalBackupOn reports whether local backup copies are enabled
+// server-wide - see LocalBackupEnabled.
+func (c Config) LocalBackupOn() bool {
+	return c.LocalBackupEnabled == nil || *c.LocalBackupEnabled
 }
 
 // DefaultConfig returns the documented defaults: retention_days=30 (remote,

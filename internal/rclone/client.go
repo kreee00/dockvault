@@ -259,6 +259,16 @@ func (c *Client) Hashsum(ctx context.Context, remotePath string) (string, error)
 	return fields[0], nil
 }
 
+// Delete removes the single file remotePath via `rclone deletefile` -
+// used to take a corrupted upload back off the remote (see
+// internal/backup.UploadArchive).
+func (c *Client) Delete(ctx context.Context, remotePath string) error {
+	if _, err := c.run(ctx, "deletefile", c.remotePath(remotePath)); err != nil {
+		return fmt.Errorf("deleting %s: %w", remotePath, err)
+	}
+	return nil
+}
+
 // FilesToPrune decides which of files (expected newest-first, as
 // ListFiles returns them) Prune should delete: only files beyond the
 // newest minFilesToKeep, and only those older than retentionDays. This is

@@ -36,6 +36,7 @@ security-scanning add-on (DockSec).
 - [Development / testing](#development--testing)
 - [Troubleshooting](#troubleshooting)
 - [Known limitations](#known-limitations)
+- [Code signing policy](#code-signing-policy)
 - [License](#license)
 
 ## What it does
@@ -278,6 +279,21 @@ every job (per-job overrides are set via `generate --interactive`).
 | `parallel_jobs`             | `3`                   | Max concurrent backup jobs                                      |
 | `local_backup_dir`          | `$DOCKVAULT_HOME/local_backups` | Where the durable local copy is kept                  |
 | `local_retention_count`     | `14`                  | Local backup copies kept per job (0 disables the local copy)    |
+| `local_backup_enabled`      | `true`                | Server-wide switch for local copies, read on every run. Set `false` on hosts short on disk: backups go to Drive only (`backup --no-local` does the same for one run) |
+| `min_backup_bytes`          | `0` (off)             | Default for new jobs: an archive smaller than this is treated as a failed dump and is not uploaded or kept. Set a job's own `min_backup_bytes` to `0` if its database is legitimately empty |
+| `summary_webhook_url`       | *(none)*              | One message per `backup` run summarizing every job on this host. A Google Chat webhook (`https://chat.googleapis.com/...`) gets a formatted chat message; any other URL gets JSON |
+
+**Postgres containers with several databases.** `generate --auto` lists
+the databases in each Postgres container and creates one job per
+database (`postgres_<db>`, each with its own Drive folder, retention and
+restore picker). The `postgres` maintenance database is skipped. The job
+for `POSTGRES_DB` keeps the name it always had, so existing Drive folders
+carry on. A job's `database` field in `job.json` names the database it
+dumps and restores.
+
+**Backup history.** Every run appends one line per job to
+`$DOCKVAULT_HOME/logs/backup_history.log`: time, `SUCCESS`/`FAILED`,
+job, file, size, duration, remote folder and local copy (or the error).
 
 `$DOCKVAULT_HOME` itself resolves in this order: `--home` flag >
 `DOCKVAULT_HOME` environment variable > `~/dockvault_scripts`.
@@ -305,7 +321,7 @@ internal/
   logger/, utils/      Structured logging, colors, validators, webhooks
   plugins/             Plugin interface (Name/Init/Run) + registry
 plugins/docksec/       Skeleton for the planned FYP security-scanner plugin
-tests/                 83 unit tests + shared docker/rclone mocks
+tests/                 Unit tests + shared docker/rclone mocks
 ```
 
 See [`DOCKVAULT_CONTEXT.md`](DOCKVAULT_CONTEXT.md) for the full development
@@ -555,6 +571,20 @@ auth config trusts every local connection unconditionally, so no
 
 ## Troubleshooting
 
+**Windows: "An Application Control policy has blocked this file"** —
+Windows 11's Smart App Control blocks executables that aren't signed by a
+publicly trusted certificate, including a freshly built `dockvault.exe`
+and the test binaries `go test` builds. The exe already carries its
+publisher metadata (Akram Faisal, from `winres/winres.json`, embedded
+through `cmd/dockvault/rsrc_windows_*.syso`; regenerate with
+`make winres`), but Smart App Control only accepts a real signature.
+To get binaries that run under Smart App Control, sign them with a
+trusted certificate — free for this open-source project via SignPath,
+wired into the release workflow; see
+[`docs/signing-setup.md`](docs/signing-setup.md). To just build and test
+locally, run the toolchain in Docker/WSL, which SAC doesn't touch, e.g.
+`docker run --rm -v "${PWD}:/src" -w /src golang:1.22 go test ./...`.
+
 **`docker daemon not reachable`** — Docker isn't running, or the current
 user can't reach the socket. Start Docker Desktop, or on Linux:
 `sudo systemctl start docker` and ensure your user is in the `docker`
@@ -576,6 +606,26 @@ terminal was opened before installing it. Reopen PowerShell after running
 the built-in `tar.exe`, or it's not on `PATH`. Install
 [Git for Windows](https://git-scm.com/download/win) (which bundles a
 `tar`/`gzip`-compatible toolchain) or use WSL.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io),
+certificate by [SignPath Foundation](https://signpath.org).
+
+> **Status:** enrolment is not complete yet, so current Windows binaries
+> are unsigned. Each release's notes say whether its binaries are signed.
+
+- **Committers and reviewers:** [Akram Faisal](https://github.com/kreee00)
+- **Approvers:** [Akram Faisal](https://github.com/kreee00)
+
+Signed binaries are built from this repository by GitHub Actions
+([`release.yml`](.github/workflows/release.yml)), and every release is
+approved manually before signing.
+
+**Privacy:** This program will not transfer any information to other
+networked systems unless specifically requested by the user or the person
+installing or operating it. Backups go only to the rclone remote you
+configure, and notifications only to webhook URLs you set.
 
 ## License
 

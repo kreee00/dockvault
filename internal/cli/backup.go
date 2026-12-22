@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"dockvault/internal/docker"
 	"dockvault/internal/logger"
 	"dockvault/internal/rclone"
+	"dockvault/internal/utils"
 	"dockvault/internal/workspace"
 )
 
@@ -37,6 +39,7 @@ func runBackup(ctx context.Context, g Global, args []string) error {
 	jobsFlag := fs.String("jobs", "", "run multiple jobs, comma-separated")
 	dryRun := fs.Bool("dry-run", g.DryRun, "show what would run, don't execute")
 	parallel := fs.Int("parallel", 3, "run up to N jobs in parallel")
+	noLocal := fs.Bool("no-local", false, "upload only, keep no local copy this run (config.json: \"local_backup_enabled\": false makes it permanent)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -88,6 +91,15 @@ func runBackup(ctx context.Context, g Global, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Local copies are switched off server-wide here at run time, not by
+	// rewriting each job's snapshotted local_retention_count - so turning
+	// them back on later restores every job's own retention setting.
+	localOn := cfg.LocalBackupOn() && !*noLocal
+	if !localOn {
+		for _, job := range jobs {
+			job.LocalRetentionCount = 0
+		}
+	}
 	dc := docker.New()
 	if err := dc.Ping(ctx); err != nil {
 		return fmt.Errorf("%w\n  hint: is Docker running? (Docker Desktop, or `sudo systemctl start docker`)", err)
@@ -120,16 +132,32 @@ func runBackup(ctx context.Context, g Global, args []string) error {
 		return err
 	}
 	lg.Verbose = g.Verbose
+	if !localOn {
+		lg.Info("local copies disabled: uploading to the remote only")
+	}
 
 	n := *parallel
 	if n < 1 {
 		n = 1
 	}
 
+	started := time.Now()
 	results := runJobs(ctx, registry, jobs, n, lg)
 
 	if err := recordResults(ws, results, lg); err != nil {
 		lg.Warn("saving manifest: %v", err)
+	}
+	if err := appendHistory(filepath.Join(ws.LogsDir(), historyFileName), results); err != nil {
+		lg.Warn("writing backup history: %v", err)
+	}
+	if cfg.SummaryWebhookURL != "" {
+		summary := buildRunSummary(results, cfg.Environment, localOn, started)
+		// Not ctx: a Ctrl+C'd run should still report what it finished.
+		sendCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if err := utils.SendRunSummary(sendCtx, cfg.SummaryWebhookURL, summary); err != nil {
+			lg.Warn("sending run summary webhook: %v", err)
+		}
+		cancel()
 	}
 
 	return printBackupSummary(results)
@@ -238,4 +266,80 @@ func printBackupSummary(results []jobResult) error {
 		}
 	}
 	return fmt.Errorf("%d of %d backup jobs failed", len(results)-succeeded, len(results))
+}
+
+// historyFileName is the append-only record of every job outcome, one
+// line per job per run, under the workspace's logs/ directory. Unlike
+// manifest.json (only each job's latest result) and the daily master_*.log
+// (everything, verbose), it answers "when did X last back up, and how
+// big was it" with a single grep.
+const historyFileName = "backup_history.log"
+
+// appendHistory writes one line per result to path, e.g.
+//
+//	2026-12-22 02:00:05 | SUCCESS | pg-app | pg-app_data_20261221-180001Z.sql.gz | 12.3 MB | 4.2s | remote=/prod/host/postgres/pg-app/ | local=/srv/dockvault/local_backups/pg-app/...
+//	2026-12-22 02:00:09 | FAILED  | pg-x   | pg_dump: ...
+func appendHistory(path string, results []jobResult) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	for _, r := range results {
+		if _, err := fmt.Fprintln(f, historyLine(r)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func historyLine(r jobResult) string {
+	ts := time.Now()
+	if r.job.LastBackup != nil {
+		ts = *r.job.LastBackup
+	}
+	when := ts.Local().Format("2006-01-02 15:04:05")
+	if r.err != nil {
+		msg := strings.ReplaceAll(r.err.Error(), "\n", " ")
+		return fmt.Sprintf("%s | FAILED  | %s | %s", when, r.job.Name, msg)
+	}
+	local := r.job.LastBackupLocal
+	if local == "" {
+		local = "none"
+	}
+	return fmt.Sprintf("%s | SUCCESS | %s | %s | %s | %s | remote=%s | local=%s",
+		when, r.job.Name, r.job.LastBackupFile, backup.FormatBytes(r.job.LastBackupSize),
+		r.elapsed.Round(100*time.Millisecond), r.job.GoogleDrivePath, local)
+}
+
+// buildRunSummary collects results into the per-host message sent to
+// config.json's summary_webhook_url.
+func buildRunSummary(results []jobResult, environment string, localOn bool, started time.Time) utils.RunSummary {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		host = "unknown-host"
+	}
+	s := utils.RunSummary{
+		Host:        host,
+		Environment: environment,
+		Started:     started,
+		Elapsed:     time.Since(started),
+		LocalCopies: localOn,
+	}
+	for _, r := range results {
+		js := utils.JobSummary{Name: r.job.Name, Elapsed: r.elapsed.Round(100 * time.Millisecond).String()}
+		if r.err != nil {
+			js.Status = "failure"
+			js.Error = r.err.Error()
+			s.Failed++
+		} else {
+			js.Status = "success"
+			js.File = r.job.LastBackupFile
+			js.SizeBytes = r.job.LastBackupSize
+			js.Local = r.job.LastBackupLocal != ""
+			s.Succeeded++
+		}
+		s.Jobs = append(s.Jobs, js)
+	}
+	return s
 }

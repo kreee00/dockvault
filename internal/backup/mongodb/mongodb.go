@@ -49,11 +49,6 @@ func (e *Executor) backup(ctx context.Context, job *backup.Job) (string, error) 
 		}
 	}
 
-	archive, err := e.docker.Exec(ctx, job.ContainerName, cmd, nil, nil)
-	if err != nil {
-		return "", fmt.Errorf("mongodump: %w", err)
-	}
-
 	tmpDir, err := os.MkdirTemp("", "dockvault-"+job.Name+"-")
 	if err != nil {
 		return "", fmt.Errorf("creating temp dir: %w", err)
@@ -62,9 +57,10 @@ func (e *Executor) backup(ctx context.Context, job *backup.Job) (string, error) 
 
 	fileName := backup.ArchiveFileName(job.Name, backup.VolumeIdentifierOrFallback(job), "archive.gz")
 	localPath := filepath.Join(tmpDir, fileName)
-	// Mode 0600, not 0644 - see backup.GzipToFile's doc comment for why.
-	if err := os.WriteFile(localPath, archive, 0o600); err != nil {
-		return "", fmt.Errorf("writing dump output: %w", err)
+	// mongodump already gzips (--gzip), so the stream is written as-is,
+	// straight to disk rather than through memory.
+	if err := backup.DumpToFile(ctx, e.docker, job.ContainerName, cmd, nil, localPath, false); err != nil {
+		return "", fmt.Errorf("mongodump: %w", err)
 	}
 
 	return backup.UploadArchive(ctx, e.rclone, job, localPath)

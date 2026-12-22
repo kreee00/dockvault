@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"dockvault/internal/rclone"
 	"dockvault/internal/utils"
 )
 
@@ -18,6 +19,7 @@ import (
 // returns the human-readable success status (e.g. "success (2.3 MB)") on
 // success.
 func RunAndRecord(ctx context.Context, job *Job, fn func() (string, error)) error {
+	job.LastBackupFile, job.LastBackupSize, job.LastBackupLocal = "", 0, ""
 	status, err := fn()
 
 	now := time.Now().UTC()
@@ -34,6 +36,7 @@ func RunAndRecord(ctx context.Context, job *Job, fn func() (string, error)) erro
 			Status:    "success",
 			Message:   job.LastBackupStatus,
 			Timestamp: now,
+			SizeBytes: job.LastBackupSize,
 		}
 		if err != nil {
 			payload.Status = "failure"
@@ -83,10 +86,18 @@ func PruneWithWarning(ctx context.Context, rc RcloneClient, job *Job, status str
 //     "upload returned success" isn't reliable evidence of a good backup
 //     on its own; see DOCKVAULT_CONTEXT.md's audit notes on this.
 //  5. Prune old remote copies (PruneWithWarning, unchanged).
+//
+// Before any of that, an archive smaller than job.MinBackupBytes is
+// rejected outright - nothing is uploaded or retained, so an empty dump
+// can never displace a good backup in either retention window.
 func UploadArchive(ctx context.Context, rc RcloneClient, job *Job, localPath string) (string, error) {
 	info, err := os.Stat(localPath)
 	if err != nil {
 		return "", fmt.Errorf("reading archive output: %w", err)
+	}
+	if job.MinBackupBytes > 0 && info.Size() < job.MinBackupBytes {
+		return "", fmt.Errorf("backup is suspiciously small: %s, below min_backup_bytes (%s) - nothing uploaded; set min_backup_bytes to 0 for this job if its source is legitimately empty",
+			FormatBytes(info.Size()), FormatBytes(job.MinBackupBytes))
 	}
 
 	status := ""
@@ -116,10 +127,12 @@ func UploadArchive(ctx context.Context, rc RcloneClient, job *Job, localPath str
 	if manifestPath != "" {
 		remoteFile := path.Join(job.GoogleDrivePath, filepath.Base(localPath))
 		if err := verifyRemoteHash(ctx, rc, remoteFile, manifest.MD5); err != nil {
-			return "", err
+			return "", removeBadUpload(ctx, rc, remoteFile, err)
 		}
 	}
 
+	job.LastBackupFile = filepath.Base(localPath)
+	job.LastBackupSize = info.Size()
 	status = fmt.Sprintf("success (%s)%s", FormatBytes(info.Size()), status)
 	return PruneWithWarning(ctx, rc, job, status), nil
 }
@@ -138,6 +151,19 @@ func verifyRemoteHash(ctx context.Context, rc RcloneClient, remoteFile, localMD5
 		return fmt.Errorf("upload integrity check failed for %s: local md5 %s != remote md5 %s (the uploaded object doesn't match what was sent)", remoteFile, localMD5, remoteMD5)
 	}
 	return nil
+}
+
+// removeBadUpload deletes remoteFile and its manifest sidecar after a
+// failed integrity check, so the corrupted object can't be offered by
+// `restore` or counted toward MinFilesToKeep (where it would let prune
+// delete a good older backup in its place). Returns verifyErr, noting
+// whether the cleanup itself worked.
+func removeBadUpload(ctx context.Context, rc RcloneClient, remoteFile string, verifyErr error) error {
+	if err := rc.Delete(ctx, remoteFile); err != nil {
+		return fmt.Errorf("%w (could not remove the bad upload, delete it by hand: %v)", verifyErr, err)
+	}
+	_ = rc.Delete(ctx, remoteFile+rclone.ManifestSuffix)
+	return fmt.Errorf("%w (bad upload removed from the remote)", verifyErr)
 }
 
 // UniqueRemoteDirs returns each distinct job.GoogleDrivePath across jobs,
